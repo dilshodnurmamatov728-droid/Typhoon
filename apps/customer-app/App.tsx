@@ -96,8 +96,18 @@ type Ride = {
   price_uzs?: number | null;
   distance_m?: number | null;
   cancel_reason?: string | null;
+  pickup_lat?: number | null;
+  pickup_lng?: number | null;
 };
-type Tariff = { base_fare_uzs: number; day_per_km_uzs: number; night_per_km_uzs: number };
+type Tariff = {
+  base_fare_uzs: number;
+  day_per_km_uzs: number;
+  night_per_km_uzs: number;
+  night_start_hour: number;
+  night_end_hour: number;
+  min_fare_uzs: number;
+  round_to_uzs: number;
+};
 type DriverInfo = {
   car_model: string | null;
   car_color: string | null;
@@ -120,7 +130,7 @@ type HistoryItem = {
 };
 
 const ACTIVE_STATUSES: RideStatus[] = ['searching', 'accepted', 'arrived', 'in_progress'];
-const RIDE_FIELDS = 'id, status, driver_id, price_uzs, distance_m, cancel_reason';
+const RIDE_FIELDS = 'id, status, driver_id, price_uzs, distance_m, cancel_reason, pickup_lat, pickup_lng';
 
 function MainApp() {
   const mapRef = useRef<MapView>(null);
@@ -154,6 +164,11 @@ function MainApp() {
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState('');
   const [history, setHistory] = useState<HistoryItem[] | null>(null); // null = tarix yopiq
+  // Borish manzili (ixtiyoriy): 'pickup' — olib ketish nuqtasi tanlanmoqda, 'destination' — qayerga
+  const [step, setStep] = useState<'pickup' | 'destination'>('pickup');
+  const [fixedPickup, setFixedPickup] = useState<{ coords: Coords; address: string } | null>(null);
+  const [destination, setDestination] = useState<Coords | null>(null);
+  const [destAddress, setDestAddress] = useState('');
 
   useEffect(() => {
     locateMe();
@@ -165,7 +180,7 @@ function MainApp() {
     if (!userId) return;
     supabase
       .from('tariffs')
-      .select('base_fare_uzs, day_per_km_uzs, night_per_km_uzs')
+      .select('base_fare_uzs, day_per_km_uzs, night_per_km_uzs, night_start_hour, night_end_hour, min_fare_uzs, round_to_uzs')
       .eq('id', 1)
       .maybeSingle()
       .then(({ data }) => data && setTariff(data as Tariff));
@@ -342,17 +357,15 @@ function MainApp() {
     }
   }
 
-  async function lookupAddress(coords: Coords) {
+  async function lookupAddress(coords: Coords, setText: (t: string) => void = setAddress) {
     const requestId = ++geocodeRequestId.current;
-    setAddress('');
+    setText('');
     try {
       const results = await Location.reverseGeocodeAsync(coords);
       if (requestId !== geocodeRequestId.current) return;
       const place = results[0];
       if (!place) return;
-      setAddress(
-        [place.street, place.streetNumber, place.district, place.city].filter(Boolean).join(', ')
-      );
+      setText([place.street, place.streetNumber, place.district, place.city].filter(Boolean).join(', '));
     } catch {
       // manzil topilmasa ham haydovchi aniq nuqtaga keladi
     }
@@ -362,13 +375,52 @@ function MainApp() {
     setMapMoving(false);
     if (ride) return; // buyurtma ketgandan keyin pickup o'zgarmaydi
     const coords = { latitude: region.latitude, longitude: region.longitude };
+    if (step === 'destination') {
+      setDestination(coords);
+      lookupAddress(coords, setDestAddress);
+      return;
+    }
     setPickup(coords);
     lookupAddress(coords);
   }
 
+  // --- Borish manzili ---
+  function startDestination() {
+    if (!pickup) return;
+    setFixedPickup({ coords: pickup, address });
+    setDestination(null);
+    setDestAddress('');
+    setStep('destination');
+    // Xaritani biroz uzoqlashtiramiz — manzil odatda yaqin atrofda
+    mapRef.current?.animateToRegion({ ...pickup, latitudeDelta: 0.02, longitudeDelta: 0.02 }, 600);
+  }
+
+  function backToPickup() {
+    const p = fixedPickup;
+    setStep('pickup');
+    setDestination(null);
+    setDestAddress('');
+    if (p) {
+      setPickup(p.coords);
+      setAddress(p.address);
+      mapRef.current?.animateToRegion({ ...p.coords, ...STREET_ZOOM }, 600);
+    }
+    setFixedPickup(null);
+  }
+
+  function resetOrderForm() {
+    setStep('pickup');
+    setFixedPickup(null);
+    setDestination(null);
+    setDestAddress('');
+  }
+
   // --- Buyurtma ---
   async function handleOrder() {
-    if (!pickup || !userId) return;
+    const from = step === 'destination' && fixedPickup ? fixedPickup.coords : pickup;
+    const fromAddress = step === 'destination' && fixedPickup ? fixedPickup.address : address;
+    const to = step === 'destination' ? destination : null;
+    if (!from || !userId) return;
     if (!profile.phone) {
       setNameInput(profile.full_name ?? '');
       setAskProfile(true);
@@ -379,9 +431,11 @@ function MainApp() {
       .from('rides')
       .insert({
         customer_id: userId,
-        pickup: toPoint(pickup.latitude, pickup.longitude),
-        pickup_address: address || null,
+        pickup: toPoint(from.latitude, from.longitude),
+        pickup_address: fromAddress || null,
         pickup_note: note.trim() || null,
+        destination: to ? toPoint(to.latitude, to.longitude) : null,
+        destination_address: to ? destAddress || null : null,
       })
       .select(RIDE_FIELDS)
       .single();
@@ -391,6 +445,7 @@ function MainApp() {
       return;
     }
     setRide(data as Ride);
+    resetOrderForm();
     // Birinchi buyurtmada bildirishnomaga ruxsat so'raladi (keyingi safar shunchaki token yangilanadi)
     registerForPush(userId);
   }
@@ -472,6 +527,29 @@ function MainApp() {
       ? { latitude: driver.location_lat, longitude: driver.location_lng }
       : null;
 
+  // Haydovchi qancha vaqtda yetib keladi (taxminiy: to'g'ri chiziq × 1.3, shaharda ~25 km/soat)
+  const pickupForEta =
+    ride?.pickup_lat != null && ride?.pickup_lng != null
+      ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng }
+      : pickup;
+  let etaText: string | null = null;
+  if (driverCoords && pickupForEta) {
+    const roadMeters = distanceMeters(driverCoords, pickupForEta) * ROAD_FACTOR;
+    const minutes = Math.max(1, Math.ceil(roadMeters / CITY_METERS_PER_MIN));
+    etaText = roadMeters < 80 ? 'Haydovchi yetib kelmoqda' : `≈ ${minutes} daqiqada keladi · ${formatKm(roadMeters)}`;
+  }
+
+  // Borish manzili tanlansa: taxminiy masofa va narx oralig'i
+  let tripEstimate: { km: string; low: number; high: number } | null = null;
+  if (step === 'destination' && fixedPickup && destination && tariff) {
+    const meters = distanceMeters(fixedPickup.coords, destination) * ROAD_FACTOR;
+    tripEstimate = {
+      km: (meters / 1000).toFixed(1),
+      low: estimateFare(meters * 0.9, tariff),
+      high: estimateFare(meters * 1.15, tariff),
+    };
+  }
+
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar style={satellite ? 'light' : 'dark'} />
@@ -489,6 +567,13 @@ function MainApp() {
         onRegionChange={() => setMapMoving(true)}
         onRegionChangeComplete={handleRegionChangeComplete}
       >
+        {step === 'destination' && fixedPickup && !ride && (
+          <Marker coordinate={fixedPickup.coords} title="Olib ketish joyi" anchor={{ x: 0.5, y: 0.5 }}>
+            <View style={styles.fromMarker}>
+              <View style={styles.pinDot} />
+            </View>
+          </Marker>
+        )}
         {driverCoords && (
           <Marker coordinate={driverCoords} title="Haydovchi">
             <View style={styles.carMarker}>
@@ -501,7 +586,7 @@ function MainApp() {
       {/* Markazdagi pin */}
       <View pointerEvents="none" style={styles.pinWrapper}>
         <View style={[styles.pin, mapMoving && !ride && styles.pinLifted]}>
-          <View style={styles.pinHead}>
+          <View style={[styles.pinHead, step === 'destination' && !ride && styles.pinHeadDest]}>
             <View style={styles.pinDot} />
           </View>
           <View style={styles.pinStem} />
@@ -652,6 +737,7 @@ function MainApp() {
                   ? 'HAYDOVCHI YETIB KELDI'
                   : 'SAFAR DAVOM ETMOQDA'}
             </Text>
+            {ride.status === 'accepted' && etaText && <Text style={styles.eta}>{etaText}</Text>}
             {/* Mashina modeli va rangi so'z bilan emas, rasmda ko'rinadi */}
             <View style={styles.carBox}>
               <CarView model={driver.car_model} color={driver.car_color} photoUrl={driver.photo_url} />
@@ -680,6 +766,38 @@ function MainApp() {
           </>
         ) : ride ? (
           <ActivityIndicator color={COLORS.gold} />
+        ) : step === 'destination' ? (
+          <>
+            <Text style={styles.label}>Qayerga borasiz?</Text>
+            <Text style={styles.title} numberOfLines={2}>
+              {mapMoving ? 'Nuqtani tanlang...' : destAddress || 'Pin turgan joy (xaritani surib tanlang)'}
+            </Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              Qayerdan: {fixedPickup?.address || 'tanlangan nuqta'}
+            </Text>
+            {tripEstimate && !mapMoving && (
+              <Text style={styles.estimate}>
+                ≈ {tripEstimate.km} km · taxminan {formatSum(tripEstimate.low)}–{formatSum(tripEstimate.high)}
+              </Text>
+            )}
+            <Text style={styles.subtitle}>Yakuniy narx taksometr bo'yicha hisoblanadi · naqd</Text>
+            <View style={styles.row}>
+              <Pressable style={styles.secondaryButton} onPress={backToPickup} disabled={busy}>
+                <Text style={styles.secondaryButtonText}>Orqaga</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.primaryButton, styles.flex, (!destination || mapMoving || busy || !userId) && styles.disabled]}
+                onPress={handleOrder}
+                disabled={!destination || mapMoving || busy || !userId}
+              >
+                {busy ? (
+                  <ActivityIndicator color={COLORS.black} />
+                ) : (
+                  <Text style={styles.primaryButtonText}>Taxi chaqirish</Text>
+                )}
+              </Pressable>
+            </View>
+          </>
         ) : (
           <>
             <Text style={styles.label}>Qayerdan olib ketamiz?</Text>
@@ -706,6 +824,13 @@ function MainApp() {
               onChangeText={setNote}
               maxLength={120}
             />
+            <Pressable
+              style={[styles.secondaryButtonWide, (!pickup || mapMoving) && styles.disabled]}
+              onPress={startDestination}
+              disabled={!pickup || mapMoving}
+            >
+              <Text style={styles.secondaryButtonText}>Qayerga? (ixtiyoriy) — narxni bilish</Text>
+            </Pressable>
             <View style={styles.row}>
               <Pressable style={styles.secondaryButton} onPress={locateMe} disabled={locating}>
                 {locating ? (
@@ -784,6 +909,31 @@ const STATUS_TEXT: Record<RideStatus, string> = {
   no_driver: 'Haydovchi topilmadi',
 };
 
+// Shahar yo'llari to'g'ri chiziqdan ~30% uzunroq; o'rtacha tezlik ~25 km/soat (taxminiy qiymatlar)
+const ROAD_FACTOR = 1.3;
+const CITY_METERS_PER_MIN = 25000 / 60;
+
+function estimateFare(meters: number, t: Tariff): number {
+  const hour = (new Date().getUTCHours() + 5) % 24; // Toshkent vaqti (UTC+5)
+  const night = hour >= t.night_start_hour || hour < t.night_end_hour;
+  const perKm = night ? t.night_per_km_uzs : t.day_per_km_uzs;
+  const raw = Math.round((t.base_fare_uzs + (meters / 1000) * perKm) / t.round_to_uzs) * t.round_to_uzs;
+  return Math.max(t.min_fare_uzs, raw);
+}
+
+function distanceMeters(a: Coords, b: Coords): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.latitude - a.latitude);
+  const dLng = toRad(b.longitude - a.longitude);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.latitude)) * Math.cos(toRad(b.latitude)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function formatKm(meters: number): string {
+  return meters < 1000 ? `${Math.round(meters / 10) * 10} m` : `${(meters / 1000).toFixed(1)} km`;
+}
+
 function formatSum(uzs: number): string {
   return `${uzs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so'm`;
 }
@@ -823,6 +973,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pinDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: COLORS.gold },
+  // "Qayerga?" bosqichida markaziy pin oq hoshiyali bo'ladi — olib ketish nuqtasidan farqlash uchun
+  pinHeadDest: { borderColor: COLORS.white, backgroundColor: COLORS.gold },
+  fromMarker: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: COLORS.black,
+    borderWidth: 2,
+    borderColor: COLORS.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eta: { color: COLORS.gold, fontSize: 16, fontWeight: '700', marginBottom: 6 },
+  estimate: { color: COLORS.gold, fontSize: 17, fontWeight: '700', marginTop: 4 },
   pinStem: { width: 3, height: PIN_STEM, backgroundColor: COLORS.black },
   pinShadow: { width: 10, height: 4, borderRadius: 5, backgroundColor: 'rgba(0,0,0,0.35)', marginTop: -2 },
 

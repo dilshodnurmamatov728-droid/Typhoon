@@ -48,6 +48,13 @@
             "extraProguardRules": "# WorkManager / Room: R8 bularni o'chirmasin (APK ochilganda yopilib qolish xatosi)\n-keep class androidx.work.impl.WorkDatabase_Impl { *; }\n-keepnames class androidx.work.impl.WorkDatabase\n-keep class * extends androidx.room.RoomDatabase { *; }"
           }
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#D4AF37",
+          "defaultChannel": "ride"
+        }
       ]
     ],
     "extra": {
