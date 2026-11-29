@@ -1,6 +1,6 @@
 # Typhoon — Roadmap va progress
 
-Oxirgi yangilanish: 2026-11-19
+Oxirgi yangilanish: 2026-11-29
 
 ## Asosiy maqsad
 
@@ -32,13 +32,13 @@ Pilotda qo'lda qilinadi: haydovchilarni Supabase dashboard'da qo'shish/tasdiqlas
 - [x] Step 1 — Muhit: Node.js v24, Git 2.53 ✅ · Expo Go ⏳ · Supabase akkaunt ⏳
 - [x] Step 2 — Loyiha strukturasi + customer-app skeleti telefonda ochiladi
 - [ ] Step 3 — Customer app: xarita, GPS, pin, satellite ✅ telefonda ishladi · ⏳ xarita foni qora (tiles)
-- [ ] Step 4 — Supabase: sxema yozildi va lokal test qilindi ✅ · ⏳ Supabase akkaunt va loyiha
-- [ ] Step 5 — Auth: telefon raqam (avval test rejimi, keyin Eskiz SMS)
-- [ ] Step 6 — Driver app skeleti: online/offline, joylashuvni yuborish
-- [ ] Step 7 — Buyurtma yaratish (customer) → Realtime orqali driver ko'radi
-- [ ] Step 8 — Dispatch v1: eng yaqin haydovchi, 15 s taklif, keyingisiga o'tish, radius 3→6 km
-- [ ] Step 9 — Qabul → jonli kuzatish → safar yakuni
-- [ ] Step 10 — Ikki telefonda to'liq sinov (prototype tayyor)
+- [x] Step 4 — Supabase: loyiha `typhoon` (Free), 001–003 o'rnatildi (2026-11-21)
+- [~] Step 5 — Auth: mijoz anonim + ism/telefon, haydovchi login/parol ✅ · SMS (Eskiz) — keyin
+- [x] Step 6 — Driver app: online/offline, joylashuvni yuborish
+- [x] Step 7 — Buyurtma yaratish → Realtime orqali driver ko'radi
+- [x] Step 8 — Dispatch v1: eng yaqin haydovchi, 15 s taklif, keyingisiga o'tish, radius 3→6 km
+- [x] Step 9 — Qabul → jonli kuzatish → safar yakuni (+ taksometr, narx)
+- [x] Step 10 — Ikki telefonda to'liq sinov: birinchi buyurtma 2026-11-21 ✅ · ⏳ APK yopilish muammosi
 
 ## Driver app talablari (Dilshod, 2026-11-20)
 
@@ -49,6 +49,19 @@ Pilotda qo'lda qilinadi: haydovchilarni Supabase dashboard'da qo'shish/tasdiqlas
 ## MVP uchun qo'shiladi (prototype'dan keyin)
 
 Haydovchi ro'yxatdan o'tishi + admin tasdiqlashi, admin panel, bekor qilish sabablari, reyting, tarix, narx hisoblash, push notifications, Android fonda joylashuv barqarorligi, Play Market internal testing.
+
+## MVP progress (2026-11-24)
+
+- [x] Narx hisoblash va taksometr (004, 005)
+- [x] Reyting va haydovchi daromadi (006)
+- [x] Haydovchi bekor qilishi / "Mijoz chiqmadi" (007)
+- [~] Push: haydovchiga taklif (008), mijozga safar holati (009) — Supabase'da o'rnatilgan, telefonda test kerak
+- [~] Mashinaning haqiqiy rasmi (010) — Supabase'da o'rnatilgan, rasmlar va telefonda test kerak
+- [~] Safarlar tarixi (ikkala ilova) — kod yozildi, telefonda test kerak
+- [ ] Haydovchi ro'yxatdan o'tishi + admin tasdiqlashi
+- [ ] Admin panel
+- [~] Android fonda joylashuv barqarorligi — kod yozildi (2026-11-29), telefonda test kerak
+- [ ] Play Market internal testing
 
 ## Hozircha QILINMAYDI
 

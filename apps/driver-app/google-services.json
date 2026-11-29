@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "278306793590",
+    "project_id": "valiant-sanctum-515514-s8",
+    "storage_bucket": "valiant-sanctum-515514-s8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:278306793590:android:ef8f1750ae53dc53221757",
+        "android_client_info": {
+          "package_name": "uz.typhoon.driver"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyApvJm5-hRY9zRNmynsq4RvSZOEEs4CNhE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

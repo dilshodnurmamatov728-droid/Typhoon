@@ -6,6 +6,7 @@ import {
   Linking,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,8 +14,13 @@ import {
 } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
+import { AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { supabase, supabaseConfigError, toPoint } from './src/lib/supabase';
+import { supabase, supabaseConfigError } from './src/lib/supabase';
+import * as BgLocation from './src/lib/backgroundLocation';
 
 const COLORS = {
   black: '#0B0B0C',
@@ -27,6 +33,49 @@ const COLORS = {
 };
 
 const OFFER_SECONDS = 15;
+
+// Ilova ochiq bo'lganda ham bildirishnoma ovoz bilan ko'rinsin
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+// Push uchun telefonni ro'yxatdan o'tkazadi va tokenni bazaga yozadi
+async function registerForPush(uid: string) {
+  try {
+    if (!Device.isDevice) return;
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('offers', {
+        name: 'Yangi buyurtmalar',
+        importance: Notifications.AndroidImportance.MAX,
+        sound: 'default',
+        vibrationPattern: [0, 400, 200, 400],
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      });
+    }
+    const current = await Notifications.getPermissionsAsync();
+    let granted = current.granted;
+    if (!granted) granted = (await Notifications.requestPermissionsAsync()).granted;
+    if (!granted) {
+      Alert.alert(
+        'Bildirishnomaga ruxsat bering',
+        "Aks holda ilova yopiq bo'lganda buyurtmalarni ko'rmaysiz."
+      );
+      return;
+    }
+    const projectId =
+      (Constants.expoConfig as any)?.extra?.eas?.projectId ?? (Constants as any).easConfig?.projectId;
+    const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
+    await supabase.from('drivers').update({ push_token: token }).eq('id', uid);
+  } catch (e) {
+    // push ishlamasa ham ilova ishlayveradi (faqat ochiq holatda takliflar keladi)
+    console.warn('Push ro\'yxatdan o\'tmadi', e);
+  }
+}
 const QORAKOL = { latitude: 39.5275, longitude: 63.8536, latitudeDelta: 0.03, longitudeDelta: 0.03 };
 
 type Coords = { latitude: number; longitude: number };
@@ -53,16 +102,23 @@ type Tariff = {
   round_to_uzs: number;
 };
 
+type HistoryItem = {
+  id: string;
+  status: RideStatus;
+  created_at: string;
+  pickup_address: string | null;
+  price_uzs: number | null;
+  distance_m: number | null;
+  cancel_reason: string | null;
+  customer_rating: number | null;
+};
+
 const RIDE_FIELDS = 'id, status, customer_id, pickup_lat, pickup_lng, pickup_address, pickup_note';
 
 function MainApp() {
   const mapRef = useRef<MapView>(null);
   const watchRef = useRef<Location.LocationSubscription | null>(null);
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const lastCoordsRef = useRef<Coords | null>(null);
-  // Taksometr: safar davomida bosib o'tilgan masofa (metr)
-  const tripMetersRef = useRef(0);
-  const rideStatusRef = useRef<RideStatus | null>(null);
 
   const [phase, setPhase] = useState<Phase>('loading');
   const [userId, setUserId] = useState<string | null>(null);
@@ -78,6 +134,7 @@ function MainApp() {
   const [tripMeters, setTripMeters] = useState(0);
   const [tariff, setTariff] = useState<Tariff | null>(null);
   const [earnings, setEarnings] = useState<Earnings | null>(null);
+  const [history, setHistory] = useState<HistoryItem[] | null>(null); // null = tarix yopiq
 
   // ---------------- Kirish ----------------
   useEffect(() => {
@@ -85,7 +142,11 @@ function MainApp() {
       if (data.session) loadDriver(data.session.user.id);
       else setPhase('login');
     });
-    return () => stopLocationUpdates();
+    // Ekran yopilsa ham fon xizmati ishlashda davom etadi (Offline bosilgunga qadar)
+    return () => {
+      stopForegroundWatch();
+      BgLocation.setLocationListener(null);
+    };
   }, []);
 
   async function login() {
@@ -107,6 +168,7 @@ function MainApp() {
   async function loadDriver(uid: string) {
     setUserId(uid);
     loadEarnings();
+    registerForPush(uid);
     supabase.from('tariffs').select('*').eq('id', 1).maybeSingle().then(({ data }) => data && setTariff(data as Tariff));
     const { data: d } = await supabase.from('drivers').select('status, is_online').eq('id', uid).maybeSingle();
     if (!d || d.status !== 'approved') {
@@ -126,6 +188,15 @@ function MainApp() {
       setPhase('ride');
       return;
     }
+    // Ilova yopilib qayta ochilgan, lekin haydovchi Online qolgan bo'lsa — davom ettiramiz
+    if (d.is_online) {
+      const ok = await startLocationUpdates(uid);
+      if (ok) {
+        setPhase('waiting');
+        checkPendingOffer(uid); // ilova push bosib ochilgan bo'lsa — taklifni darhol ko'rsatamiz
+        return;
+      }
+    }
     setPhase('offline');
   }
 
@@ -143,61 +214,78 @@ function MainApp() {
       Alert.alert('Ruxsat kerak', 'Buyurtma olish uchun joylashuvga ruxsat bering.');
       return false;
     }
-    stopLocationUpdates();
+    stopForegroundWatch();
+    BgLocation.setDriverId(uid);
+    BgLocation.setLocationListener((coords, meters) => {
+      setMyLocation(coords);
+      setTripMeters(meters);
+    });
 
-    // Joylashuvni bazaga yozadi. Dispatch faqat oxirgi 2 daqiqada yangilangan haydovchilarni oladi.
-    const sendLocation = async (coords: Coords) => {
-      await supabase
-        .from('drivers')
-        .update({ location: toPoint(coords.latitude, coords.longitude), location_updated_at: new Date().toISOString() })
-        .eq('id', uid);
-    };
-
-    // Darhol bir marta aniq joyni olamiz
+    // Darhol bir marta aniq joyni olamiz va bazaga yozamiz
     try {
       const first = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      const coords = { latitude: first.coords.latitude, longitude: first.coords.longitude };
-      lastCoordsRef.current = coords;
-      setMyLocation(coords);
-      await sendLocation(coords);
+      await BgLocation.handleLocation(first); // birinchi nuqta darhol bazaga yoziladi
     } catch {
       // keyingi yangilanishda olinadi
     }
 
-    // Haydovchi yursa: har 15 metrda
+    // 1-yo'l: fon xizmati — ilova yig'ilganda ham joylashuv boradi, push yetib keladi
+    let background = await BgLocation.hasBackgroundPermission();
+    if (!background) background = await askBackgroundPermission();
+    if (background) {
+      try {
+        await BgLocation.startBackgroundUpdates();
+        return true;
+      } catch {
+        // pastdagi oddiy rejimga o'tamiz
+      }
+    }
+
+    // 2-yo'l (zaxira): faqat ilova ochiq turganda ishlaydi
     watchRef.current = await Location.watchPositionAsync(
       { accuracy: Location.Accuracy.High, distanceInterval: 15, timeInterval: 5000 },
       (pos) => {
-        const coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
-        // Taksometr: faqat safar davomida, GPS aniq bo'lsa va keskin "sakrash" bo'lmasa sanaymiz
-        const prev = lastCoordsRef.current;
-        const accurate = (pos.coords.accuracy ?? 999) <= 50;
-        if (rideStatusRef.current === 'in_progress' && prev && accurate) {
-          const step = distanceMeters(prev, coords);
-          if (step < 500) {
-            tripMetersRef.current += step;
-            setTripMeters(tripMetersRef.current);
-          }
-        }
-        if (!accurate && prev) return; // noaniq nuqtani o'tkazib yuboramiz
-        lastCoordsRef.current = coords;
-        setMyLocation(coords);
-        sendLocation(coords);
+        BgLocation.handleLocation(pos);
       }
     );
-
     // Haydovchi bir joyda tursa ham: har 20 soniyada "men shu yerdaman" signali
     heartbeatRef.current = setInterval(() => {
-      if (lastCoordsRef.current) sendLocation(lastCoordsRef.current);
+      const c = BgLocation.getLastCoords();
+      if (c) BgLocation.writeLocation(c, true);
     }, 20000);
+    Alert.alert(
+      'Diqqat',
+      "Fon rejimiga ruxsat berilmadi. Buyurtmalar faqat ilova ochiq turganda keladi. Sozlamalar → Ilovalar → Typhoon Driver → Joylashuv → \"Har doim ruxsat\" ni yoqing."
+    );
     return true;
   }
 
-  function stopLocationUpdates() {
+  // Ruxsatdan oldin haydovchiga nima uchun kerakligini tushuntiramiz
+  function askBackgroundPermission(): Promise<boolean> {
+    return new Promise((resolve) => {
+      Alert.alert(
+        'Fon rejimida joylashuv',
+        "Ilova yig'ilgan yoki ekran o'chiq bo'lsa ham buyurtma kelishi uchun joylashuvga \"Har doim ruxsat\" (Allow all the time) kerak. Keyingi oynada shuni tanlang.",
+        [
+          { text: 'Keyinroq', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Davom etish', onPress: () => BgLocation.requestBackgroundPermission().then(resolve, () => resolve(false)) },
+        ],
+        { cancelable: false }
+      );
+    });
+  }
+
+  function stopForegroundWatch() {
     watchRef.current?.remove();
     watchRef.current = null;
     if (heartbeatRef.current) clearInterval(heartbeatRef.current);
     heartbeatRef.current = null;
+  }
+
+  async function stopLocationUpdates() {
+    stopForegroundWatch();
+    BgLocation.setLocationListener(null);
+    await BgLocation.stopBackgroundUpdates();
   }
 
   async function goOnline() {
@@ -213,7 +301,7 @@ function MainApp() {
   }
 
   async function goOffline() {
-    stopLocationUpdates();
+    await stopLocationUpdates();
     if (userId) await supabase.from('drivers').update({ is_online: false }).eq('id', userId);
     setPhase((p) => (p === 'login' ? p : 'offline'));
   }
@@ -241,6 +329,39 @@ function MainApp() {
       supabase.removeChannel(channel);
     };
   }, [userId, phase === 'waiting' || phase === 'offer']);
+
+  // Ilova fondan qaytganda yoki bildirishnoma bosilganda: kutilayotgan taklif bormi?
+  async function checkPendingOffer(uid: string | null = userId) {
+    if (!uid) return;
+    const { data: o } = await supabase
+      .from('ride_offers')
+      .select('id, ride_id, distance_m, expires_at')
+      .eq('driver_id', uid)
+      .eq('status', 'pending')
+      .gt('expires_at', new Date().toISOString())
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!o) return;
+    const { data: r } = await supabase.from('rides').select(RIDE_FIELDS).eq('id', o.ride_id).maybeSingle();
+    if (!r) return;
+    const left = Math.max(1, Math.round((new Date(o.expires_at).getTime() - Date.now()) / 1000));
+    setOffer({ id: o.id, ride: r as Ride, distance_m: o.distance_m });
+    setSecondsLeft(Math.min(OFFER_SECONDS, left));
+    setPhase('offer');
+  }
+
+  useEffect(() => {
+    if (!userId || (phase !== 'waiting' && phase !== 'offer')) return;
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') checkPendingOffer();
+    });
+    const tap = Notifications.addNotificationResponseReceivedListener(() => checkPendingOffer());
+    return () => {
+      sub.remove();
+      tap.remove();
+    };
+  }, [userId, phase]);
 
   // Taklif taymeri (server ham 15 s dan keyin keyingi haydovchiga o'tadi)
   useEffect(() => {
@@ -275,9 +396,14 @@ function MainApp() {
   }
 
   // ---------------- Faol safar ----------------
+  // Taksometr: faqat "in_progress" holatida sanaydi (ilova yig'ilgan bo'lsa ham)
   useEffect(() => {
-    rideStatusRef.current = ride?.status ?? null;
-  }, [ride?.status]);
+    if (ride?.status === 'in_progress') {
+      BgLocation.startTrip(ride.id).then(setTripMeters);
+    } else {
+      BgLocation.pauseTrip();
+    }
+  }, [ride?.id, ride?.status]);
 
   useEffect(() => {
     if (!ride?.id) return;
@@ -316,13 +442,64 @@ function MainApp() {
     };
   }, [ride?.id]);
 
+  // Ilova fonda bo'lganda Realtime xabari yo'qolishi mumkin: qaytganda (yoki push bosilganda)
+  // safar holatini serverdan qayta tekshiramiz. Mijoz bekor qilgan bo'lsa — darhol bilamiz.
+  useEffect(() => {
+    if (!ride?.id) return;
+    const rideId = ride.id;
+    const refresh = async () => {
+      const { data } = await supabase.from('rides').select('status').eq('id', rideId).maybeSingle();
+      if (!data) return;
+      if (data.status === 'cancelled') {
+        Alert.alert('Buyurtma bekor qilindi', 'Mijoz buyurtmani bekor qildi.');
+        setRide(null);
+        setCustomer(null);
+        setPhase('waiting');
+      } else {
+        setRide((prev) => (prev ? { ...prev, status: data.status as RideStatus } : prev));
+      }
+    };
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') refresh();
+    });
+    const tap = Notifications.addNotificationResponseReceivedListener(() => refresh());
+    return () => {
+      sub.remove();
+      tap.remove();
+    };
+  }, [ride?.id]);
+
+  // ---------------- Safarlar tarixi ----------------
+  // Taklif kelsa yoki safar boshlansa, tarix oynasi o'zi yopiladi
+  useEffect(() => {
+    if (phase !== 'offline' && phase !== 'waiting') setHistory(null);
+  }, [phase]);
+
+  async function openHistory() {
+    if (!userId) return;
+    setBusy(true);
+    const { data, error } = await supabase
+      .from('rides')
+      .select('id, status, created_at, pickup_address, price_uzs, distance_m, cancel_reason, customer_rating')
+      .eq('driver_id', userId)
+      .in('status', ['completed', 'cancelled'])
+      .order('created_at', { ascending: false })
+      .limit(20);
+    setBusy(false);
+    if (error) {
+      Alert.alert('Tarix yuklanmadi', error.message);
+      return;
+    }
+    setHistory((data ?? []) as HistoryItem[]);
+  }
+
   async function advance() {
     if (!ride) return;
     setBusy(true);
     const finishing = ride.status === 'in_progress';
     const { data, error } = await supabase.rpc('advance_ride', {
       p_ride_id: ride.id,
-      p_distance_m: finishing ? Math.round(tripMetersRef.current) : null,
+      p_distance_m: finishing ? Math.round(BgLocation.currentTripMeters(ride.id)) : null,
     });
     if (error) {
       setBusy(false);
@@ -330,6 +507,7 @@ function MainApp() {
       return;
     }
     if (data === 'completed') {
+      await BgLocation.clearTrip();
       const { data: done } = await supabase.from('rides').select('price_uzs, distance_m').eq('id', ride.id).maybeSingle();
       setBusy(false);
       Alert.alert(
@@ -343,7 +521,7 @@ function MainApp() {
     } else {
       setBusy(false);
       if (data === 'in_progress') {
-        tripMetersRef.current = 0; // taksometr noldan boshlanadi
+        await BgLocation.clearTrip(); // taksometr noldan boshlanadi
         setTripMeters(0);
       }
       setRide({ ...ride, status: data as RideStatus });
@@ -486,16 +664,50 @@ function MainApp() {
       </View>
 
       <View style={styles.sheet}>
-        {phase === 'offline' && (
+        {history !== null && (phase === 'offline' || phase === 'waiting') && (
+          <>
+            <Text style={styles.label}>SAFARLAR TARIXI</Text>
+            {history.length === 0 ? (
+              <Text style={styles.subtitle}>Hali safarlar yo'q.</Text>
+            ) : (
+              <ScrollView style={styles.historyList}>
+                {history.map((h) => (
+                  <View key={h.id} style={styles.historyItem}>
+                    <View style={styles.row}>
+                      <Text style={styles.historyDate}>{formatDate(h.created_at)}</Text>
+                      <Text style={[styles.historyStatus, h.status === 'completed' && { color: COLORS.green }]}>
+                        {h.status === 'completed' ? formatSum(h.price_uzs ?? 0) : 'Bekor'}
+                      </Text>
+                    </View>
+                    <Text style={styles.historyAddress} numberOfLines={1}>
+                      {h.pickup_address ?? 'Manzil xaritada'}
+                    </Text>
+                    <Text style={styles.subtitle} numberOfLines={1}>
+                      {h.status === 'completed'
+                        ? `${formatKm(h.distance_m ?? 0)}${h.customer_rating ? ` · ★ ${h.customer_rating}` : ''}`
+                        : h.cancel_reason ?? 'Bekor qilindi'}
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+            <Button label="Yopish" color={COLORS.border} textColor={COLORS.white} onPress={() => setHistory(null)} />
+          </>
+        )}
+
+        {history === null && phase === 'offline' && (
           <>
             <Text style={styles.title}>Siz offline holatdasiz</Text>
             <Text style={styles.subtitle}>Buyurtma olish uchun online bo'ling.</Text>
             {earnings && <EarningsCard e={earnings} />}
             <Button label={busy ? '...' : "Online bo'lish"} color={COLORS.green} onPress={goOnline} />
+            <Pressable onPress={openHistory} disabled={busy} style={styles.textButton}>
+              <Text style={styles.textButtonLabel}>Safarlar tarixi</Text>
+            </Pressable>
           </>
         )}
 
-        {phase === 'waiting' && (
+        {history === null && phase === 'waiting' && (
           <>
             <View style={styles.row}>
               <ActivityIndicator color={COLORS.gold} />
@@ -504,6 +716,9 @@ function MainApp() {
             <Text style={styles.subtitle}>Siz onlinesiz. Joylashuvingiz yangilanib turibdi.</Text>
             {earnings && <EarningsCard e={earnings} />}
             <Button label="Offline bo'lish" color={COLORS.border} textColor={COLORS.white} onPress={goOffline} />
+            <Pressable onPress={openHistory} disabled={busy} style={styles.textButton}>
+              <Text style={styles.textButtonLabel}>Safarlar tarixi</Text>
+            </Pressable>
           </>
         )}
 
@@ -656,6 +871,13 @@ function formatSum(uzs: number): string {
   return `${uzs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so'm`;
 }
 
+// "24.11 · 18:05" (Toshkent vaqti, UTC+5)
+function formatDate(iso: string): string {
+  const d = new Date(new Date(iso).getTime() + 5 * 3600 * 1000);
+  const p = (n: number) => n.toString().padStart(2, '0');
+  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)} · ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
 function formatKm(meters: number): string {
   return `${(meters / 1000).toFixed(1)} km`;
 }
@@ -696,6 +918,11 @@ const styles = StyleSheet.create({
   meter: { backgroundColor: COLORS.black, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: COLORS.gold },
   meterLabel: { color: COLORS.gold, fontSize: 12, fontWeight: '700', letterSpacing: 1 },
   meterValue: { color: COLORS.white, fontSize: 26, fontWeight: '800', marginTop: 4 },
+  historyList: { maxHeight: 340 },
+  historyItem: { borderBottomWidth: 1, borderColor: COLORS.border, paddingVertical: 10, gap: 2 },
+  historyDate: { color: COLORS.gray, fontSize: 13 },
+  historyStatus: { color: COLORS.gray, fontSize: 13, fontWeight: '700' },
+  historyAddress: { color: COLORS.white, fontSize: 15, fontWeight: '600' },
   button: { borderRadius: 14, paddingVertical: 16, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
   buttonText: { fontSize: 16, fontWeight: '800' },
 });

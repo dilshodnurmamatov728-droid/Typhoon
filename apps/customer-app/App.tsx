@@ -2,10 +2,12 @@ import { Component, ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Linking,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,8 +15,49 @@ import {
 } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE, Region } from 'react-native-maps';
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
 import { supabase, supabaseConfigError, toPoint } from './src/lib/supabase';
+import CarView from './src/components/CarView';
+
+// Ilova ochiq bo'lganda ham bildirishnoma ko'rinsin
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+// Push uchun telefonni ro'yxatdan o'tkazadi va tokenni profilga yozadi.
+// Server (009_ride_push.sql) shu token orqali "Haydovchi yetib keldi" kabi xabarlarni yuboradi.
+async function registerForPush(uid: string) {
+  try {
+    if (!Device.isDevice) return;
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('ride', {
+        name: 'Safar holati',
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: 'default',
+        vibrationPattern: [0, 300, 150, 300],
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      });
+    }
+    const current = await Notifications.getPermissionsAsync();
+    let granted = current.granted;
+    if (!granted && current.canAskAgain) granted = (await Notifications.requestPermissionsAsync()).granted;
+    if (!granted) return; // ruxsat bermasa ham ilova ishlayveradi (faqat ochiq holatda ko'radi)
+    const projectId =
+      (Constants.expoConfig as any)?.extra?.eas?.projectId ?? (Constants as any).easConfig?.projectId;
+    const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
+    await supabase.from('profiles').update({ push_token: token }).eq('id', uid);
+  } catch (e) {
+    console.warn("Push ro'yxatdan o'tmadi", e);
+  }
+}
 
 // Typhoon ranglari: qora, oq, oltin
 const COLORS = {
@@ -52,6 +95,7 @@ type Ride = {
   driver_id: string | null;
   price_uzs?: number | null;
   distance_m?: number | null;
+  cancel_reason?: string | null;
 };
 type Tariff = { base_fare_uzs: number; day_per_km_uzs: number; night_per_km_uzs: number };
 type DriverInfo = {
@@ -62,9 +106,21 @@ type DriverInfo = {
   location_lng: number | null;
   name: string | null;
   phone: string | null;
+  photo_url: string | null; // mashinaning haqiqiy rasmi (vaqtinchalik xavfsiz havola)
+};
+
+type HistoryItem = {
+  id: string;
+  status: RideStatus;
+  created_at: string;
+  pickup_address: string | null;
+  price_uzs: number | null;
+  distance_m: number | null;
+  cancel_reason: string | null;
 };
 
 const ACTIVE_STATUSES: RideStatus[] = ['searching', 'accepted', 'arrived', 'in_progress'];
+const RIDE_FIELDS = 'id, status, driver_id, price_uzs, distance_m, cancel_reason';
 
 function MainApp() {
   const mapRef = useRef<MapView>(null);
@@ -97,6 +153,7 @@ function MainApp() {
   const [rateRide, setRateRide] = useState<{ id: string; price: number; km: string } | null>(null);
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState('');
+  const [history, setHistory] = useState<HistoryItem[] | null>(null); // null = tarix yopiq
 
   useEffect(() => {
     locateMe();
@@ -133,11 +190,13 @@ function MainApp() {
         .eq('id', uid)
         .maybeSingle();
       if (p) setProfile(p);
+      // Avval buyurtma bergan mijoz: push tokenini yangilab qo'yamiz
+      if (p?.phone) registerForPush(uid);
 
       // Ilova yopilib ochilsa, tugallanmagan buyurtmani qayta tiklaymiz
       const { data: active } = await supabase
         .from('rides')
-        .select('id, status, driver_id')
+        .select(RIDE_FIELDS)
         .eq('customer_id', uid)
         .in('status', ACTIVE_STATUSES)
         .order('created_at', { ascending: false })
@@ -165,6 +224,25 @@ function MainApp() {
     };
   }, [ride?.id]);
 
+  // Ilova fonda bo'lganda Realtime xabarlari yo'qolishi mumkin.
+  // Foydalanuvchi qaytganda (yoki push'ni bosganda) buyurtma holatini serverdan qayta o'qiymiz.
+  useEffect(() => {
+    if (!ride?.id) return;
+    const rideId = ride.id;
+    const refresh = async () => {
+      const { data } = await supabase.from('rides').select(RIDE_FIELDS).eq('id', rideId).maybeSingle();
+      if (data) setRide(data as Ride);
+    };
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') refresh();
+    });
+    const tap = Notifications.addNotificationResponseReceivedListener(() => refresh());
+    return () => {
+      sub.remove();
+      tap.remove();
+    };
+  }, [ride?.id]);
+
   // 3) Haydovchi biriktirilganda uning ma'lumoti va jonli joylashuvi
   useEffect(() => {
     const driverId = ride?.driver_id;
@@ -177,13 +255,20 @@ function MainApp() {
       const [{ data: d }, { data: p }] = await Promise.all([
         supabase
           .from('drivers')
-          .select('car_model, car_color, plate_number, location_lat, location_lng')
+          .select('car_model, car_color, plate_number, car_photo_path, location_lat, location_lng')
           .eq('id', driverId)
           .maybeSingle(),
         supabase.from('profiles').select('full_name, phone').eq('id', driverId).maybeSingle(),
       ]);
-      if (!cancelled && d) {
-        setDriver({ ...d, name: p?.full_name ?? null, phone: p?.phone ?? null });
+      if (cancelled || !d) return;
+      const { car_photo_path, ...info } = d as any;
+      setDriver({ ...info, name: p?.full_name ?? null, phone: p?.phone ?? null, photo_url: null });
+      // Mashina rasmi: faqat faol safar davomida ochiladigan, 1 soatlik havola
+      if (car_photo_path) {
+        const { data: signed } = await supabase.storage.from('car-photos').createSignedUrl(car_photo_path, 3600);
+        if (!cancelled && signed?.signedUrl) {
+          setDriver((prev) => (prev ? { ...prev, photo_url: signed.signedUrl } : prev));
+        }
       }
     })();
 
@@ -227,7 +312,7 @@ function MainApp() {
       setComment('');
       setRide(null);
     } else if (ride.status === 'cancelled') {
-      if ((ride as any).cancel_reason === 'Mijoz chiqmadi') {
+      if (ride.cancel_reason === 'Mijoz chiqmadi') {
         Alert.alert('Buyurtma yopildi', 'Haydovchi sizni kutdi, lekin siz chiqmadingiz.');
       }
       setRide(null);
@@ -298,7 +383,7 @@ function MainApp() {
         pickup_address: address || null,
         pickup_note: note.trim() || null,
       })
-      .select('id, status, driver_id')
+      .select(RIDE_FIELDS)
       .single();
     setBusy(false);
     if (error) {
@@ -306,6 +391,27 @@ function MainApp() {
       return;
     }
     setRide(data as Ride);
+    // Birinchi buyurtmada bildirishnomaga ruxsat so'raladi (keyingi safar shunchaki token yangilanadi)
+    registerForPush(userId);
+  }
+
+  // --- Safarlar tarixi ---
+  async function openHistory() {
+    if (!userId) return;
+    setBusy(true);
+    const { data, error } = await supabase
+      .from('rides')
+      .select('id, status, created_at, pickup_address, price_uzs, distance_m, cancel_reason')
+      .eq('customer_id', userId)
+      .not('status', 'in', '(searching,accepted,arrived,in_progress)')
+      .order('created_at', { ascending: false })
+      .limit(20);
+    setBusy(false);
+    if (error) {
+      Alert.alert('Tarix yuklanmadi', error.message);
+      return;
+    }
+    setHistory((data ?? []) as HistoryItem[]);
   }
 
   async function saveProfile() {
@@ -405,17 +511,57 @@ function MainApp() {
 
       <View style={styles.topBar}>
         <Text style={styles.brand}>TYPHOON</Text>
-        <Pressable style={styles.chip} onPress={() => setSatellite((s) => !s)}>
-          <Text style={styles.chipText}>{satellite ? 'Xarita' : 'Sputnik'}</Text>
-        </Pressable>
+        <View style={styles.chipRow}>
+          {!ride && !rateRide && history === null && (
+            <Pressable style={styles.chip} onPress={openHistory} disabled={busy}>
+              <Text style={styles.chipText}>Tarix</Text>
+            </Pressable>
+          )}
+          <Pressable style={styles.chip} onPress={() => setSatellite((s) => !s)}>
+            <Text style={styles.chipText}>{satellite ? 'Xarita' : 'Sputnik'}</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.sheet}>
-        {rateRide ? (
+        {history !== null ? (
+          <>
+            <Text style={styles.label}>SAFARLARIM</Text>
+            {history.length === 0 ? (
+              <Text style={styles.subtitle}>Hali safarlar yo'q.</Text>
+            ) : (
+              <ScrollView style={styles.historyList}>
+                {history.map((h) => (
+                  <View key={h.id} style={styles.historyItem}>
+                    <View style={styles.historyRow}>
+                      <Text style={styles.historyDate}>{formatDate(h.created_at)}</Text>
+                      <Text style={[styles.historyStatus, h.status === 'completed' && { color: COLORS.green }]}>
+                        {STATUS_TEXT[h.status]}
+                      </Text>
+                    </View>
+                    <Text style={styles.historyAddress} numberOfLines={1}>
+                      {h.pickup_address ?? 'Manzil xaritada'}
+                    </Text>
+                    {h.status === 'completed' ? (
+                      <Text style={styles.subtitle}>
+                        {formatSum(h.price_uzs ?? 0)} · {((h.distance_m ?? 0) / 1000).toFixed(1)} km
+                      </Text>
+                    ) : h.cancel_reason ? (
+                      <Text style={styles.subtitle} numberOfLines={1}>{h.cancel_reason}</Text>
+                    ) : null}
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+            <Pressable style={styles.secondaryButtonWide} onPress={() => setHistory(null)}>
+              <Text style={styles.secondaryButtonText}>Yopish</Text>
+            </Pressable>
+          </>
+        ) : rateRide ? (
           <>
             <Text style={styles.label}>SAFAR YAKUNLANDI</Text>
             <Text style={styles.title}>
-              To'lov: {rateRide.price.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so'm (naqd)
+              To'lov: {formatSum(rateRide.price)} (naqd)
             </Text>
             <Text style={styles.subtitle}>Masofa: {rateRide.km} km · Haydovchini baholang</Text>
             <View style={styles.starsRow}>
@@ -506,10 +652,15 @@ function MainApp() {
                   ? 'HAYDOVCHI YETIB KELDI'
                   : 'SAFAR DAVOM ETMOQDA'}
             </Text>
-            <Text style={styles.title}>
-              {[driver.car_color, driver.car_model].filter(Boolean).join(' ') || 'Mashina'} ·{' '}
-              {driver.plate_number ?? ''}
-            </Text>
+            {/* Mashina modeli va rangi so'z bilan emas, rasmda ko'rinadi */}
+            <View style={styles.carBox}>
+              <CarView model={driver.car_model} color={driver.car_color} photoUrl={driver.photo_url} />
+              {driver.plate_number && (
+                <View style={styles.plate}>
+                  <Text style={styles.plateText}>{driver.plate_number}</Text>
+                </View>
+              )}
+            </View>
             <Text style={styles.subtitle}>{driver.name ?? 'Haydovchi'}</Text>
             <View style={styles.row}>
               {driver.phone && (
@@ -623,6 +774,27 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
   }
 }
 
+const STATUS_TEXT: Record<RideStatus, string> = {
+  searching: 'Qidirilmoqda',
+  accepted: 'Haydovchi yo\'lda',
+  arrived: 'Haydovchi keldi',
+  in_progress: 'Safarda',
+  completed: 'Yakunlandi',
+  cancelled: 'Bekor qilindi',
+  no_driver: 'Haydovchi topilmadi',
+};
+
+function formatSum(uzs: number): string {
+  return `${uzs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so'm`;
+}
+
+// "24.11 · 18:05" (Toshkent vaqti, UTC+5)
+function formatDate(iso: string): string {
+  const d = new Date(new Date(iso).getTime() + 5 * 3600 * 1000);
+  const p = (n: number) => n.toString().padStart(2, '0');
+  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)} · ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
 const PIN_HEAD = 34;
 const PIN_STEM = 14;
 
@@ -692,6 +864,25 @@ const styles = StyleSheet.create({
     borderColor: COLORS.gold,
   },
   chipText: { color: COLORS.white, fontWeight: '600' },
+  chipRow: { flexDirection: 'row', gap: 8 },
+
+  carBox: { alignItems: 'center', gap: 6, marginVertical: 2 },
+  plate: {
+    backgroundColor: COLORS.white,
+    borderWidth: 2,
+    borderColor: COLORS.black,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+  },
+  plateText: { color: COLORS.black, fontSize: 17, fontWeight: '800', letterSpacing: 1 },
+
+  historyList: { maxHeight: 340 },
+  historyItem: { borderBottomWidth: 1, borderColor: COLORS.border, paddingVertical: 10, gap: 2 },
+  historyRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  historyDate: { color: COLORS.gray, fontSize: 13 },
+  historyStatus: { color: COLORS.gray, fontSize: 13, fontWeight: '700' },
+  historyAddress: { color: COLORS.white, fontSize: 15, fontWeight: '600' },
 
   sheet: {
     position: 'absolute',

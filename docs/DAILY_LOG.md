@@ -2,6 +2,121 @@
 
 Har kuni: nima qilindi, nima test qilindi, Dilshod nima qilishi kerak. Eng yangisi tepada.
 
+## 2026-11-29 (7-kun) — fonda joylashuv (push to'liq ishlashi uchun)
+
+**Muammo topildi:** push xabari faqat dispatch haydovchini tanlasa ketadi. Dispatch esa faqat oxirgi 2 daqiqada joylashuvi yangilangan haydovchini oladi. Eski kodda ilova yig'ilsa joylashuv yuborish to'xtardi → 2 daqiqadan keyin haydovchi "ko'rinmas" bo'lib qolardi → push hech qachon kelmasdi. Taksometr ham haydovchi Yandex Navigator'ga o'tganda sanashni to'xtatardi.
+
+**Qilindi (Claude)**
+- Yangi fayl `apps/driver-app/src/lib/backgroundLocation.ts`:
+  - Android **foreground service**: Online bo'lganda bildirishnomalar panelida "Typhoon Driver: Online" turadi; ilova yig'ilgan, ekran o'chiq yoki ro'yxatdan surib yopilgan bo'lsa ham har ~5 s GPS keladi.
+  - Bazaga yozish: 15 m yursa yoki har 20 s ("men shu yerdaman").
+  - **Taksometr** fonda ham sanaydi va masofani telefonga saqlaydi — ilova qayta ochilsa yo'qolmaydi.
+- `App.tsx`: Online bosilganda avval tushuntirish oynasi, keyin **"Har doim ruxsat" (Allow all the time)** so'raladi. Ruxsat berilmasa — eski rejim (faqat ilova ochiqda) + ogohlantirish.
+- `App.tsx`: ilova yopilib qayta ochilsa va haydovchi Online qolgan bo'lsa — avtomatik "Kutilmoqda" holatiga qaytadi.
+- `app.json`: fon joylashuvi ruxsatlari (`ACCESS_BACKGROUND_LOCATION`, `FOREGROUND_SERVICE_LOCATION`), `expo-location` fon sozlamalari, `expo-notifications` plagini. R8 (ProGuard) qoidalari joyida ✅.
+
+**Tekshirildi**
+- Supabase: haydovchida `push_token` hali yo'q → yangi push'li APK hali o'rnatilmagan.
+- TypeScript sintaksisi ✅ (to'liq tekshiruv paketlar o'rnatilgandan keyin). Telefonda hali sinalmagan.
+
+**Qilindi — 2-qism (09:45): mashinaning haqiqiy rasmi**
+- Dilshod tanlovi: chizma o'rniga **oddiy rasm**. Tanlangan yo'l: har bir haydovchining **o'z mashinasi** rasmga olinadi (mualliflik huquqi muammosi yo'q, mijoz aynan o'z mashinasini taniydi).
+- `supabase/migrations/010_car_photo.sql`: `drivers.car_photo_path`, yopiq (private) `car-photos` Storage papkasi, 5 MB gacha jpg/png/webp. Rasmni faqat haydovchining o'zi va **faol safardagi** mijoz ko'radi; safar tugashi bilan mijoz ham ko'ra olmaydi.
+- `supabase/admin/set_car_photos.sql`: Storage'ga yuklangan rasmlarni haydovchilarga bitta tugma bilan biriktiradi (eng oxirgisi).
+- Customer app: haydovchi topilganda 1 soatlik xavfsiz havola orqali rasm chiqadi; rasm yo'q yoki yuklanmasa — oldingi chizma.
+
+**Supabase'da o'rnatildi (Claude)**
+- `009_ride_push.sql` (avval o'rnatilmagan ekan) va `010_car_photo.sql` — ✅. Tekshiruv: `send_push` va trigger bor, ilovalar `send_push` ni chaqira olmaydi, `car-photos` yopiq, qoida (policy) bor.
+
+**Tekshirildi**
+- 010 lokal PostgreSQL'da: haydovchi o'z rasmini ko'radi ✅; faol safardagi mijoz ko'radi (accepted, arrived) ✅; safar tugagach ko'rmaydi ✅; begona haydovchi va eski safar mijozi ko'rmaydi ✅; `set_car_photos.sql` eng yangi rasmni tanlaydi, bo'sh papka belgisini o'tkazib yuboradi ✅; migratsiyani 2 marta ishga tushirsa ham xato bermaydi ✅.
+- Driver app o'z-o'zini tekshirish: (1) birinchi GPS nuqta bazaga 2 marta yozilardi — tuzatildi; (2) ilova yopiq bo'lib push bosib ochilsa, taklif ko'rinmay qolishi mumkin edi — endi ochilishi bilan tekshiriladi.
+- TypeScript sintaksisi ✅ (ikkala ilova). Telefonda hali sinalmagan.
+
+**Mashina rasmini qo'shish (Dilshod, dalada):** mashinani kunduzi old-yon tomondan (45°) rasmga olish → Supabase → Storage → `car-photos` → papka = haydovchi UID → rasmni yuklash → SQL Editor'da `supabase/admin/set_car_photos.sql` → Run.
+
+**Dilshod uchun (kechqurun, ~15 daqiqa + build vaqti)** — VS Code terminal:
+1. `cd C:\Users\user\Desktop\Typhoon\apps\driver-app`
+2. `npx expo install expo-task-manager expo-constants`
+3. Claude'ga "o'rnatdim" deb yozish — `app.json` dagi R8 qoidalari o'chmaganini Claude tekshiradi.
+4. Firebase kaliti (FCM V1) yuklanmagan bo'lsa: `npx eas-cli credentials -p android` (kecha yozilgan tartibda).
+5. `npx eas-cli build -p android --profile preview` → emulyator savoliga `n`.
+6. APK'ni o'rnatish → Online → ikki ruxsat: **Bildirishnoma — Ruxsat**, **Joylashuv — Har doim ruxsat**.
+7. Ilovani yig'ib qo'yish → Claude buyurtma yuboradi → "Yangi buyurtma 🚕" kelishi kerak.
+8. Mijoz ilovasi: `cd ..\customer-app` → `npx expo install expo-notifications expo-device expo-constants react-native-svg` (24-noyabrdan qolgan; `react-native-svg` siz mijoz APK'si yig'ilmaydi) → Claude'ga ayt, `app.json` tekshiriladi → `npx eas-cli build -p android --profile preview`.
+9. `git add .` → `git commit -m "Kun 7: fonda joylashuv, mashina rasmi"` → `git push`
+
+## 2026-11-24 (6-kun) — Dilshod uyda emas, ruxsatsiz ishlar
+
+**Qilindi (Claude, masofadan)**
+- 23-noyabr ishi ko'rib chiqildi va shu yerga yozildi (log'ga tushmay qolgan edi):
+  - `008_push.sql` — haydovchiga taklif yozilishi bilan Expo Push orqali telefonga "Yangi buyurtma 🚕" xabari (ilova yopiq bo'lsa ham).
+  - Driver app: `expo-notifications`, "offers" kanali (MAX importance), push token bazaga yoziladi; xabarni bosganda taklif tekshiriladi.
+  - `app.json`: Google Maps API kaliti qo'shildi; APK yopilish xatosi uchun WorkManager/Room ProGuard qoidalari.
+- 008 tekshirildi: ishlatilgan ustunlar (`ride_offers.distance_m`, `rides.pickup_address`, `dispatch_offer_seconds()`) 001/002 da bor ✅.
+- **Xavfsizlik tuzatish:** `.gitignore` ga Firebase admin kaliti (`*firebase-adminsdk*.json`) va ildizdagi `google-services.json` qo'shildi. Ular hali git'ga kirmagan (index tekshirildi ✅), lekin keyingi `git add .` ularni qo'shib yuborardi.
+
+**Test qilinmagan**
+- 23-noyabr o'zgarishlari git'ga commit qilinmagan (oxirgi commit 22-noyabr).
+- Push telefonda sinalganmi — noma'lum. APK yopilish muammosi hal bo'lganmi — noma'lum.
+
+**Dilshod uchun (uyga kelganda)**
+- [ ] Push va APK holatini aytish: telefonda ishladimi?
+- [ ] 008 Supabase'da o'rnatilganmi? `pg_net` yoqilganmi?
+- [ ] `git status` → admin kaliti ro'yxatda yo'qligini ko'rish → `git add .` → `git commit -m "Kun 5: push bildirishnoma"` → `git push`
+- [ ] Google Cloud'da Maps API kalitini cheklash: Android apps → `uz.typhoon.driver` + SHA-1 (kalit `app.json` ichida, APK'dan ko'rinadi).
+
+**Qilindi — 2-qism (18:30, kod)**
+- `supabase/migrations/009_ride_push.sql` — safar holati o'zgarganda push:
+  - Mijozga: "Haydovchi topildi 🚕 (oq Cobalt · 80 A 123 AA)", "Haydovchi yetib keldi", "Safar yakunlandi — to'lov X so'm", "Haydovchi topilmadi", "Haydovchi bekor qildi — boshqasi qidirilmoqda".
+  - Haydovchiga: "Mijoz buyurtmani bekor qildi".
+  - `send_push()` umumiy funksiya; ilovalar uni to'g'ridan-to'g'ri chaqira olmaydi (spam himoyasi).
+- **Customer app:** push ro'yxatdan o'tish (birinchi buyurtmada ruxsat so'raydi), "Safar holati" kanali; fondan qaytganda / push bosilganda buyurtma holati serverdan qayta o'qiladi; **"Tarix"** tugmasi — oxirgi 20 safar (sana, manzil, holat, narx, km).
+- **Customer app:** yangi `app.config.js` — `google-services.json` bo'lsagina Firebase'ni ulaydi (fayl yo'q bo'lsa ham build buzilmaydi).
+- **Driver app — xato tuzatildi:** `app.json` da `googleServicesFile` yo'q edi → APK'da push token olinmasdi ("Firebase not initialized"). Qo'shildi.
+- **Driver app:** fondan qaytganda / push bosilganda safar holati qayta tekshiriladi (mijoz bekor qilgan bo'lsa darhol ko'rinadi); **"Safarlar tarixi"** — oxirgi 20 ta (narx, km, mijoz bahosi).
+
+**Test qilindi**
+- 009 lokal PostgreSQL'da: 7 ta push to'g'ri odamga, to'g'ri matn bilan ketdi; narx o'zgarishi va "Safarni boshlash" push yubormaydi; "Mijoz chiqmadi" da haydovchiga xabar ketmaydi; tokeni yo'q mijozga yuborilmaydi; oddiy foydalanuvchi `send_push` ni chaqira olmaydi ✅.
+- Ikkala `App.tsx` TypeScript tekshiruvidan o'tdi ✅. Telefonda hali sinalmagan.
+
+**Uyda shu tartibda (Dilshod):**
+1. Customer app paketlari — VS Code terminal:
+   `cd C:\Users\user\Desktop\Typhoon\apps\customer-app` → `npx expo install expo-notifications expo-device expo-constants react-native-svg`
+2. Driver app: `cd ..\driver-app` → `npx expo install expo-constants` (kodda ishlatilgan, package.json'da yo'q edi).
+3. Supabase → SQL Editor → `009_ride_push.sql` ni ishga tushirish (008 o'rnatilgan bo'lishi kerak).
+4. Firebase Console → loyiha `valiant-sanctum-515514-s8` → Android app qo'shish: `uz.typhoon.customer` → `google-services.json` ni `apps/customer-app/` ga qo'yish.
+5. expo.dev → customer-app → Credentials → Android → FCM V1 service account kalitini yuklash (driver-app'ga qilgandek).
+6. Ikkala APK'ni qayta yig'ish: `eas build -p android --profile preview`.
+7. Test: buyurtma berib, mijoz ilovasini yopish → haydovchi "Keldim" bossa mijozga push keladimi?
+
+**Qilindi — 3-qism (18:40): mashina rasmi**
+- Mijoz ilovasida haydovchi mashinasining modeli va rangi endi **so'z bilan aytilmaydi**: 3D ko'rinishdagi rasm chiqadi (soya, yaltiroq, disklar). Kuzov shakli modelga qarab (sedan / hatchback / Damas), rangi haydovchi mashinasining rangiga bo'yaladi. Ostida davlat raqami (xavfsizlik uchun qoldi).
+- Fayllar: `apps/customer-app/src/components/CarView.tsx`, `carShapes.ts`.
+- Push matnidan ham model/rang olib tashlandi: "80 A 123 AA raqamli mashina sizga kelmoqda".
+- `supabase/admin/add_driver.sql` — qaysi rang/model nomlari tanilishi yozildi.
+- Test: 8 ta rang/model kompyuterda chizib ko'rildi ✅; 009 qayta test ✅; TypeScript ✅. Telefonda hali sinalmagan.
+- **Uyda qo'shimcha:** `apps/customer-app` da `npx expo install react-native-svg`.
+- Bu haqiqiy aylantiriladigan 3D emas (har bir model uchun 3D fayl, litsenziya va katta APK kerak bo'lardi) — 3D ko'rinishdagi chizma.
+
+**Qilindi — 4-qism (18:50): foto-realistik mashina rasmi (tayyorgarlik)**
+- Dilshod chizmani rad etdi → foto-realistik rasm tanlandi (Yandex Go kabi).
+- `CarView.tsx`: avval `assets/cars/<model>_<rang>.webp` rasmini qidiradi; yo'q bo'lsa chizma ko'rsatadi (hozircha rasmlar yo'q).
+- `tools/render_cars.py` — Blender skripti: 3D modeldan 13 rangda rasm chiqaradi (shaffof fon, yerda soya, 3/4 burchak, RTX GPU bilan) va `assets/cars/index.ts` ni avtomatik yozadi. **Blender bu muhitda yo'q — skript hali ishga tushirib ko'rilmagan.**
+- `.gitignore`: `tools/car_models/` (litsenziyali 3D fayllar git'ga kirmaydi).
+
+**3D model topish (Dilshod):**
+- Tekin va sifatli Cobalt 2012+/Nexia 3/Gentra modellari deyarli yo'q (CGTrader'dagi tekin "Cobalt"lar — boshqa, o'ylab topilgan mashinalar).
+- Pullik variantlar: hum3d.com, 3dcadbrowser.com, cgtrader.com. **Litsenziya "Royalty Free" bo'lishi shart** ("Editorial" — ilovada ishlatib bo'lmaydi).
+- Boshlash uchun 2–3 model yetarli: Cobalt, Nexia 3, Gentra (Qorako'l taksilarida eng ko'p uchraydiganlari — Dilshod tasdiqlasin).
+- Format: .glb (eng qulay) yoki .fbx/.obj → `tools/car_models/cobalt.glb` kabi nom bilan.
+
+**Rasm chiqarish (Dilshod, model olingach):**
+1. Blender o'rnatish (bepul): blender.org
+2. Sinov: `& "C:\Program Files\Blender Foundation\Blender 4.2\blender.exe" -b -P tools\render_cars.py -- --only cobalt --colors oq`
+3. `apps/customer-app/assets/cars/cobalt_oq.webp` ni ochib ko'rish → Claude'ga yuborish (burchak/rang noto'g'ri bo'lsa `cobalt.json` bilan sozlaymiz).
+4. To'g'ri bo'lsa — barcha ranglar: `... -b -P tools\render_cars.py`
+
 ## 2026-11-22 (4-kun)
 
 **Qilindi (Dilshod kelguncha, ruxsatsiz ishlar)**

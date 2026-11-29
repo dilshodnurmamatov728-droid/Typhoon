@@ -49,3 +49,13 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Firebase / Google service account kalitlari (admin huquqi — hech qachon git'ga emas)
+*firebase-adminsdk*.json
+*-adminsdk-*.json
+# Ildizdagi nusxa (ilovaga kerakli fayl apps/driver-app/ ichida)
+/google-services.json
+
+# Sotib olingan / yuklab olingan 3D modellar (litsenziyali, katta) — git'ga emas.
+# Ulardan chiqqan rasmlar (apps/customer-app/assets/cars) esa git'ga kiradi.
+tools/car_models/

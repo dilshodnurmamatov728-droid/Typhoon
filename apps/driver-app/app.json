@@ -13,11 +13,16 @@
         "LSApplicationQueriesSchemes": [
           "yandexnavi",
           "comgooglemaps"
+        ],
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Ilova yig'ilgan bo'lsa ham buyurtma olish uchun joylashuvingiz kerak.",
+        "UIBackgroundModes": [
+          "location"
         ]
       }
     },
     "android": {
       "package": "uz.typhoon.driver",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#0B0B0C",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -32,7 +37,10 @@
       },
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION"
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION"
       ]
     },
     "web": {
@@ -42,7 +50,10 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Yaqin buyurtmalarni olish uchun joylashuvingiz kerak."
+          "locationWhenInUsePermission": "Yaqin buyurtmalarni olish uchun joylashuvingiz kerak.",
+          "locationAlwaysAndWhenInUsePermission": "Ilova yig'ilgan bo'lsa ham buyurtma olish uchun joylashuvingiz kerak.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       [
@@ -51,6 +62,13 @@
           "android": {
             "extraProguardRules": "# WorkManager / Room: R8 bularni o'chirmasin (APK ochilganda yopilib qolish xatosi)\n-keep class androidx.work.impl.WorkDatabase_Impl { *; }\n-keepnames class androidx.work.impl.WorkDatabase\n-keep class * extends androidx.room.RoomDatabase { *; }"
           }
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#D4AF37",
+          "defaultChannel": "offers"
         }
       ]
     ],
