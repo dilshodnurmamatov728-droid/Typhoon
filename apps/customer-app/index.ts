@@ -1,5 +1,8 @@
 import { registerRootComponent } from 'expo';
 
+// Haydovchi fon joylashuvi vazifasi ilova ishga tushishi bilan ro'yxatdan o'tishi SHART
+// (ilova yopiq bo'lsa ham Android uni shu fayl orqali uyg'otadi).
+import './src/lib/backgroundLocation';
 import App from './App';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);

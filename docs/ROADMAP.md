@@ -1,6 +1,6 @@
 # Typhoon — Roadmap va progress
 
-Oxirgi yangilanish: 2026-11-29
+Oxirgi yangilanish: 2026-12-03
 
 ## Asosiy maqsad
 
@@ -33,7 +33,7 @@ Pilotda qo'lda qilinadi: haydovchilarni Supabase dashboard'da qo'shish/tasdiqlas
 - [x] Step 2 — Loyiha strukturasi + customer-app skeleti telefonda ochiladi
 - [ ] Step 3 — Customer app: xarita, GPS, pin, satellite ✅ telefonda ishladi · ⏳ xarita foni qora (tiles)
 - [x] Step 4 — Supabase: loyiha `typhoon` (Free), 001–003 o'rnatildi (2026-11-21)
-- [~] Step 5 — Auth: mijoz anonim + ism/telefon, haydovchi login/parol ✅ · SMS (Eskiz) — keyin
+- [x] Step 5 — Auth: hamma telefon + SMS kod bilan kiradi (Supabase Phone, test raqamlar) ✅ 2026-12-02 · haqiqiy SMS (Eskiz) — keyin
 - [x] Step 6 — Driver app: online/offline, joylashuvni yuborish
 - [x] Step 7 — Buyurtma yaratish → Realtime orqali driver ko'radi
 - [x] Step 8 — Dispatch v1: eng yaqin haydovchi, 15 s taklif, keyingisiga o'tish, radius 3→6 km
@@ -55,13 +55,33 @@ Haydovchi ro'yxatdan o'tishi + admin tasdiqlashi, admin panel, bekor qilish saba
 - [x] Narx hisoblash va taksometr (004, 005)
 - [x] Reyting va haydovchi daromadi (006)
 - [x] Haydovchi bekor qilishi / "Mijoz chiqmadi" (007)
-- [~] Push: haydovchiga taklif (008), mijozga safar holati (009) — Supabase'da o'rnatilgan, telefonda test kerak
+- [x] Push: haydovchiga taklif (008), mijozga safar holati (009) — telefonda sinaldi (2026-11-29)
 - [~] Mashinaning haqiqiy rasmi (010) — Supabase'da o'rnatilgan, rasmlar va telefonda test kerak
+- [~] Borish manzili + taxminiy narx, haydovchi ETA (011) — kod yozildi, telefonda test kerak
 - [~] Safarlar tarixi (ikkala ilova) — kod yozildi, telefonda test kerak
-- [ ] Haydovchi ro'yxatdan o'tishi + admin tasdiqlashi
+- [x] Haydovchi ro'yxatdan o'tishi (ilova ichida anketa, 013) + admin tasdiqlashi (hozircha SQL: supabase/admin/approve_driver.sql)
 - [ ] Admin panel
-- [~] Android fonda joylashuv barqarorligi — kod yozildi (2026-11-29), telefonda test kerak
+- [x] Android fonda joylashuv barqarorligi — telefonda sinaldi (2026-11-29)
 - [ ] Play Market internal testing
+
+## Yagona ilova va dizayn (2026-12-02)
+
+- [x] Bitta ilova "Typhoon": ichida Mijoz va Haydovchi bo'limlari, birinchi kirishda bir marta tanlanadi, menyudan almashtiriladi
+- [x] Qora fon + tilla tornado; "Kirish" bosilganda tornado paydo bo'lish animatsiyasi (3,6 s, HD)
+- [x] Dispatch: yaqinda haydovchi bo'lmasa 3 daqiqa davomida radius 1 km dan qadam-baqadam kengayib qidiradi (012)
+- [x] APK 1.1.0 yig'ildi, mijoz va haydovchi rejimlari telefonda sinaldi
+- [ ] Haqiqiy SMS: Eskiz.uz (Dilshod ro'yxatdan o'tadi) + Supabase Send SMS Hook
+- [ ] 014 (profil telefonini qulflash) — yangi ilova hammaga tarqatilgach
+- [ ] Eski "Typhoon Driver" ilovasini to'xtatish (yagona ilova to'liq sinalgach)
+
+## Pilot bo'yicha holat (taxmin, 2026-12-03)
+
+| Qism | Tayyor |
+|---|---|
+| Ilova kodi (pilot uchun kerakli funksiyalar) | ~85% |
+| Server (Supabase: jadvallar, dispatch, push, xavfsizlik) | ~90% |
+| Ishga tushirish sharti: haqiqiy SMS, haydovchilar, narx, qonuniy masalalar | ~25% |
+| To'liq MVP (admin panel, Play Market) | ~65% |
 
 ## Hozircha QILINMAYDI
 

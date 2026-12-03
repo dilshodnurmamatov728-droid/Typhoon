@@ -2,6 +2,17 @@
 
 Har kuni: nima qilindi, nima test qilindi, Dilshod nima qilishi kerak. Eng yangisi tepada.
 
+## 2026-12-02 (8-kun) — ikkala yangi APK yig'ildi
+
+- `scripts/build_apks.bat`: bir bosishda ikkala APK'ni (mijoz + haydovchi) EAS'da yig'adi, savol so'ramaydi (`--non-interactive`).
+- Build oldidan tekshirildi: paketlar, Firebase fayllari, R8 qoidalari, xarita kaliti — ikkala ilovada joyida ✅.
+- ✅ Mijoz APK: https://expo.dev/accounts/dilshodnurmamatov/projects/customer-app/builds/58a3ad4f-c600-420f-a0de-7b817a2baf38
+- ✅ Haydovchi APK: https://expo.dev/accounts/dilshodnurmamatov/projects/driver-app/builds/d8f2bce6-398b-4311-81b1-291d442bccf2
+- Yangi APK'larda: "Qayerga?" + taxminiy narx, haydovchi ETA, mashina rasmi (mijoz); borish manzili va "Manzilga yo'l" (haydovchi).
+- Telefonda sinaldi ✅: Claude "Aziz (test)" nomidan buyurtma berdi (borish manzili bilan) → taklif 133 m dan, push keldi → qabul → keldim → boshlash → yakun: 3 000 so'm.
+- `012_dispatch_keep_searching.sql` (Dilshod g'oyasi): qidiruv 1 km dan boshlanib 1 km qadam bilan 6 km gacha kengayadi; hech kim bo'lmasa darhol "topilmadi" demaydi — 3 daqiqa davomida har 5 s qayta qidiradi (shu orada Online bo'lgan yoki bo'shagan haydovchi taklif oladi). Haydovchi bekor qilsa, 3 daqiqa qaytadan sanaladi. Lokal 6 ta test ✅, Supabase'ga o'rnatildi ✅ (pg_cron xatosiz ishlayapti).
+- Qoldi: mijoz telefonidan to'liq sinov ("Qayerga?", narx, ETA, mashina rasmi); mijoz ilovasi uchun FCM V1 kaliti (`eas credentials`, qayta build shart emas).
+
 ## 2026-11-29 (7-kun) — fonda joylashuv (push to'liq ishlashi uchun)
 
 **Muammo topildi:** push xabari faqat dispatch haydovchini tanlasa ketadi. Dispatch esa faqat oxirgi 2 daqiqada joylashuvi yangilangan haydovchini oladi. Eski kodda ilova yig'ilsa joylashuv yuborish to'xtardi → 2 daqiqadan keyin haydovchi "ko'rinmas" bo'lib qolardi → push hech qachon kelmasdi. Taksometr ham haydovchi Yandex Navigator'ga o'tganda sanashni to'xtatardi.
@@ -34,6 +45,20 @@ Har kuni: nima qilindi, nima test qilindi, Dilshod nima qilishi kerak. Eng yangi
 - TypeScript sintaksisi ✅ (ikkala ilova). Telefonda hali sinalmagan.
 
 **Mashina rasmini qo'shish (Dilshod, dalada):** mashinani kunduzi old-yon tomondan (45°) rasmga olish → Supabase → Storage → `car-photos` → papka = haydovchi UID → rasmni yuklash → SQL Editor'da `supabase/admin/set_car_photos.sql` → Run.
+
+**Telefonda sinaldi (11:00) ✅**
+- Yangi driver APK (FCM V1 kaliti bilan) o'rnatildi; push token bazaga yozildi.
+- Ilova yig'ilganda ham joylashuv yangilanib turdi (40 s dan keyin ham 7 s eski) — fon xizmati ishlayapti.
+- Claude SQL orqali buyurtma berdi → taklif 7 m dan keldi → **"Yangi buyurtma 🚕" push telefonga keldi** → qabul → keldim → yakun: 0 m, 3000 so'm (minimal narx to'g'ri), haydovchi yana bo'sh.
+- Qolgan: driver app 1–4-qadamlar bajarildi. Mijoz ilovasi (8-qadam) va git (9-qadam) qoldi.
+
+**Qilindi — kechqurun (21:20)**
+- Mijoz ilovasi Firebase'da ro'yxatdan o'tkazildi (`uz.typhoon.customer`), yangi `google-services.json` → `apps/customer-app/`; `app.json` ga bildirishnoma plagini. Paketlar o'rnatilgani va R8 qoidalari tekshirildi ✅.
+- **"Qayerga?" (ixtiyoriy):** mijoz olib ketish nuqtasidan keyin borish nuqtasini tanlashi mumkin → taxminiy masofa va narx oralig'i (to'g'ri chiziq × 1.3; −10%…+15%). Tanlamasa — eskicha buyurtma.
+- **ETA:** "Haydovchi yo'lda" ekranida "≈ N daqiqada keladi · X km" (taxminiy: shaharda ~25 km/soat).
+- **Driver app:** taklif va safarda borish manzili ko'rinadi; safar davomida **"Manzilga yo'l"** (Yandex/Google).
+- `011_destination.sql` — `destination_lat/lng` ustunlari; Supabase'ga o'rnatildi va tekshirildi ✅.
+- TypeScript sintaksisi ✅ (ikkala ilova). Telefonda hali sinalmagan. Driver app'dagi yangiliklar uchun uni ham qayta build qilish kerak (shoshilinch emas).
 
 **Dilshod uchun (kechqurun, ~15 daqiqa + build vaqti)** — VS Code terminal:
 1. `cd C:\Users\user\Desktop\Typhoon\apps\driver-app`

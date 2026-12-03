@@ -89,6 +89,9 @@ type Ride = {
   pickup_lng: number;
   pickup_address: string | null;
   pickup_note: string | null;
+  destination_lat: number | null; // mijoz "Qayerga?" ni tanlagan bo'lsa
+  destination_lng: number | null;
+  destination_address: string | null;
 };
 type Offer = { id: number; ride: Ride; distance_m: number | null };
 type Earnings = { today_rides: number; today_uzs: number; week_rides: number; week_uzs: number; rating: number | null };
@@ -113,7 +116,8 @@ type HistoryItem = {
   customer_rating: number | null;
 };
 
-const RIDE_FIELDS = 'id, status, customer_id, pickup_lat, pickup_lng, pickup_address, pickup_note';
+const RIDE_FIELDS =
+  'id, status, customer_id, pickup_lat, pickup_lng, pickup_address, pickup_note, destination_lat, destination_lng, destination_address';
 
 function MainApp() {
   const mapRef = useRef<MapView>(null);
@@ -563,9 +567,7 @@ function MainApp() {
   }
 
   // "Yo'l ko'rsat": Yandex Navigator yoki Google Maps ovozli navigatsiyasi
-  function openNavigation(target: Ride) {
-    const lat = target.pickup_lat;
-    const lng = target.pickup_lng;
+  function openNavigation(lat: number, lng: number) {
     Alert.alert("Yo'l ko'rsatish", 'Qaysi ilova orqali?', [
       {
         text: 'Yandex Navigator',
@@ -733,6 +735,9 @@ function MainApp() {
               Sizdan {distanceText}
               {offer.ride.pickup_note ? ` · Izoh: ${offer.ride.pickup_note}` : ''}
             </Text>
+            {offer.ride.destination_lat != null && (
+              <Text style={styles.subtitle}>→ {offer.ride.destination_address || 'Manzil xaritada belgilangan'}</Text>
+            )}
             <View style={styles.row}>
               <Button label="Rad etish" color={COLORS.border} textColor={COLORS.white} onPress={() => respond(false)} flex />
               <Button label="Qabul qilish" color={COLORS.gold} onPress={() => respond(true)} flex />
@@ -750,9 +755,20 @@ function MainApp() {
               {customer?.full_name ?? 'Mijoz'} · {distanceText}
               {ride.pickup_note ? ` · ${ride.pickup_note}` : ''}
             </Text>
+            {ride.destination_lat != null && (
+              <Text style={styles.subtitle}>→ {ride.destination_address || 'Manzil xaritada belgilangan'}</Text>
+            )}
             <View style={styles.row}>
+              {ride.status === 'in_progress' && ride.destination_lat != null && ride.destination_lng != null && (
+                <Button
+                  label="Manzilga yo'l"
+                  color={COLORS.gold}
+                  onPress={() => openNavigation(ride.destination_lat!, ride.destination_lng!)}
+                  flex
+                />
+              )}
               {ride.status === 'accepted' && (
-                <Button label="Yo'l ko'rsat" color={COLORS.gold} onPress={() => openNavigation(ride)} flex />
+                <Button label="Yo'l ko'rsat" color={COLORS.gold} onPress={() => openNavigation(ride.pickup_lat, ride.pickup_lng)} flex />
               )}
               {customer?.phone && ride.status !== 'in_progress' && (
                 <Button label="Qo'ng'iroq" color={COLORS.border} textColor={COLORS.white} onPress={() => Linking.openURL(`tel:${customer.phone}`)} flex />

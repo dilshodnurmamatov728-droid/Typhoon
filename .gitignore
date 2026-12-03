@@ -59,3 +59,7 @@ Thumbs.db
 # Sotib olingan / yuklab olingan 3D modellar (litsenziyali, katta) — git'ga emas.
 # Ulardan chiqqan rasmlar (apps/customer-app/assets/cars) esa git'ga kiradi.
 tools/car_models/
+
+# Bat fayllar yozadigan tekshiruv loglari
+scripts/logs/
+scripts/setup_log.txt
